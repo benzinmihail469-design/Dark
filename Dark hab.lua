@@ -1,4 +1,7 @@
-local Players = game:GetService("Players")
+if not game:IsLoaded() then
+game.Loaded:Wait()
+end
+​local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 ​local GUI_NAME = "BlackUI_Foundation"
@@ -75,8 +78,7 @@ body.Parent = root
 ​local bodyCorner = Instance.new("UICorner")
 bodyCorner.CornerRadius = UDim.new(0, 10)
 bodyCorner.Parent = body
-​-- Soft fade into transparency along edges
-local fadeHolder = Instance.new("Frame")
+​local fadeHolder = Instance.new("Frame")
 fadeHolder.Name = "EdgeFade"
 fadeHolder.Size = UDim2.fromScale(1, 1)
 fadeHolder.BackgroundTransparency = 1
@@ -119,18 +121,16 @@ ring.Parent = fadeHolder
 corner.CornerRadius = UDim.new(0, 10 + i * 4)
 corner.Parent = ring
 end
-​-- Content area inside the black window
-local content = Instance.new("Frame")
+​local content = Instance.new("Frame")
 content.Name = "Content"
 content.Position = UDim2.fromOffset(EDGE_THICKNESS, EDGE_THICKNESS)
 content.Size = UDim2.new(1, -EDGE_THICKNESS * 2, 1, -EDGE_THICKNESS * 2)
 content.BackgroundTransparency = 1
 content.ZIndex = 3
 content.Parent = body
-​-- Edge dragging (PC + Mobile)
-local dragging = false
+​local dragging = false
 local dragInput = nil
-local dragStart = Vector2.zero
+local dragStart = Vector2.new(0, 0)
 local startPos = UDim2.new()
 ​local function clampPosition(pos)
 local camera = workspace.CurrentCamera
@@ -154,15 +154,15 @@ dragging = true
 dragInput = input
 dragStart = Vector2.new(input.Position.X, input.Position.Y)
 startPos = root.Position
-​input.Changed:Connect(function()
-if input.UserInputState == Enum.UserInputState.End and dragInput == input then
+end
+end)
+end
+​UserInputService.InputEnded:Connect(function(input)
+if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
 dragging = false
 dragInput = nil
 end
 end)
-end
-end)
-end
 ​UserInputService.InputChanged:Connect(function(input)
 if not dragging then
 return
@@ -193,4 +193,4 @@ end
 ​createDragEdge("Top", UDim2.new(1, 0, 0, EDGE_THICKNESS), UDim2.new(0, 0, 0, 0))
 createDragEdge("Bottom", UDim2.new(1, 0, 0, EDGE_THICKNESS), UDim2.new(0, 0, 1, -EDGE_THICKNESS))
 createDragEdge("Left", UDim2.new(0, EDGE_THICKNESS, 1, -EDGE_THICKNESS * 2), UDim2.new(0, 0, 0, EDGE_THICKNESS))
-createDragEdge("Right", UDim2.new(0, EDGE_THICKNESS, 1, -EDGE_THICKNESS * 2), UDim2.new(1, -EDGE_THICKNESS, 0, EDGE_THICKNESS))
+createDragEdge("Right", UDim2.new(0, EDGE_THICKNESS, 1, -EDGE_THICKNESS * 2), UDim2.new(1, -EDGE_THICKNESS, 0, EDGE_THICKNESS))q
