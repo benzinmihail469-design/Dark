@@ -1,38 +1,24 @@
 local Players = game:GetService("Players") 
-local LocalPlayer = Players.LocalPlayer
+local LocalPlayer = Players.LocalPlayer 
 
-local function boots(speed, jump) 
-    local char = LocalPlayer.Character
-    if not char then 
-        print("перс не загружен")
+local function playersScan() 
+    local myChar = LocalPlayer.Character 
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") 
+    if not myRoot then 
+        print("перс не готов") 
         return
     end
 
-    local hum = char:FindFirstChildOfClass("Humanoid") 
-    if hum and hum.Health > 0 then 
-        hum.WalkSpeed = speed
-        hum.UseJumpPower = true 
-        hum.JumpPower = jump
-        print("круто " .. hum.WalkSpeed) 
-    end
-end
-
-local soso, result = pcall(boots, 50, 100) 
-print(soso)
-
-local function checkbot() 
     for i, playeer in ipairs(Players:GetPlayers()) do 
-        if playeer ~= LocalPlayer then
-            local char = playeer.Character
-            if char then 
-                local hum = char:FindFirstChildOfClass("Humanoid") 
-                if hum then
-                    print(playeer.Name .. " | HP: " .. hum.Health) 
-                end
+        if playeer ~= LocalPlayer and playeer.Character then
+            local enemyRoot = playeer.Character:FindFirstChild("HumanoidRootPart")  
+            if enemyRoot then 
+                local dist = (myRoot.Position - enemyRoot.Position).Magnitude
+                print(playeer.Name .. " | дистанция: " .. math.floor(dist)) 
             end
         end
     end
 end
 
-local cat, result = pcall(checkbot) 
-print(cat)
+local soso, result = pcall(playersScan) 
+print(soso)
