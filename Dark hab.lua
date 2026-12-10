@@ -1,14 +1,4 @@
-local function SafeCloneRef(obj)
-	if type(cloneref) == "function" then
-		local ok, res = pcall(cloneref, obj)
-		if ok and res then return res end
-	end
-	return obj
-end
 
-local function SafeService(name)
-	return SafeCloneRef(game:GetService(name))
-end
 
 local Players = SafeService("Players")
 local TweenService = SafeService("TweenService")
