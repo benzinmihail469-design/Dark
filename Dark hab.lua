@@ -1,9 +1,8 @@
---!strict
 --[[
 ​SHITARO // CYBERCORE UI FRAMEWORK
 Version: 1.0.0
-Target: Roblox Studio / Luau (LocalScript -> StarterPlayerScripts)
-Architecture: Pure Standard Roblox Luau API (Zero external dependencies)
+Target: Delta Executor (Mobile/PC) & Roblox Studio
+Architecture: Lua 5.1 / Luau compatible, self-contained single file
 ​INSTALLATION:
 1. Place this script as a LocalScript inside:
 StarterPlayer -> StarterPlayerScripts -> CyberCoreUI
@@ -14,48 +13,124 @@ CyberCore_ConfigServer into ServerScriptService and enable
 ​-- ============================================================================
 -- 1. SERVICES & ENVIRONMENT
 -- ============================================================================
-​local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+​-- Safe executor & Roblox environment helpers
+local function SafeCloneRef(obj)
+if type(cloneref) == "function" then
+local ok, res = pcall(cloneref, obj)
+if ok and res then
+return res
+end
+end
+return obj
+end
+​local function SafeService(name)
+return SafeCloneRef(game:GetService(name))
+end
+​local Players = SafeService("Players")
+local TweenService = SafeService("TweenService")
+local UserInputService = SafeService("UserInputService")
+local ReplicatedStorage = SafeService("ReplicatedStorage")
+local HttpService = SafeService("HttpService")
+local CoreGui = nil
+pcall(function()
+CoreGui = SafeService("CoreGui")
+end)
+​local tSpawn = (type(task) == "table" and task.spawn) or spawn
+local tDelay = (type(task) == "table" and task.delay) or delay
+local tWait = (type(task) == "table" and task.wait) or wait
+​local function iff(cond, a, b)
+if cond then
+return a
+end
+return b
+end
+​local function ClearTable(t)
+if type(t) ~= "table" then return end
+for k in pairs(t) do
+t[k] = nil
+end
+end
+​local function HexToColor3(hex)
+if type(hex) ~= "string" then
+return Color3.fromRGB(255, 255, 255)
+end
+local clean = hex:gsub("#", "")
+if #clean ~= 6 then
+return Color3.fromRGB(255, 255, 255)
+end
+local r = tonumber(clean:sub(1, 2), 16) or 255
+local g = tonumber(clean:sub(3, 4), 16) or 255
+local b = tonumber(clean:sub(5, 6), 16) or 255
+return Color3.fromRGB(r, g, b)
+end
+​-- Wait for game & LocalPlayer (safe for auto-execute in Delta)
+if not game:IsLoaded() then
+pcall(function()
+game.Loaded:Wait()
+end)
+end
 ​local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
-warn("[CYBERCORE UI] LocalPlayer not found. This script must run as a LocalScript.")
+local tries = 0
+while not Players.LocalPlayer and tries < 50 do
+tWait(0.1)
+tries = tries + 1
+end
+LocalPlayer = Players.LocalPlayer
+end
+​if not LocalPlayer then
+warn("[CYBERCORE UI] LocalPlayer not found.")
 return
 end
-​local PlayerGui = LocalPlayer:WaitForChild("PlayerGui", 10) :: PlayerGui?
-if not PlayerGui then
-warn("[CYBERCORE UI] PlayerGui not found within timeout.")
-return
+​local PlayerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
+​local function GetGuiParent()
+if type(gethui) == "function" then
+local ok, hui = pcall(gethui)
+if ok and hui then
+return hui
 end
-​-- Prevent duplicate instances on re-run
+end
+if CoreGui then
+local okTest = pcall(function()
+local _ = CoreGui.Name
+end)
+if okTest then
+return CoreGui
+end
+end
+return PlayerGui
+end
+​-- Cleanup any previous instance across all containers
 local EXISTING_GUI_NAME = "CyberCoreUI_Main"
-local existingGui = PlayerGui:FindFirstChild(EXISTING_GUI_NAME)
-if existingGui then
-existingGui:Destroy()
+if type(getgenv) == "function" then
+local ok, env = pcall(getgenv)
+if ok and type(env) == "table" and type(env.CyberCoreUI_Cleanup) == "function" then
+pcall(env.CyberCoreUI_Cleanup)
+env.CyberCoreUI_Cleanup = nil
 end
+end
+​local function DestroyExistingIn(container)
+if not container then return end
+pcall(function()
+local old = container:FindFirstChild(EXISTING_GUI_NAME)
+if old then
+old:Destroy()
+end
+end)
+end
+​if type(gethui) == "function" then
+local ok, hui = pcall(gethui)
+if ok and hui then DestroyExistingIn(hui) end
+end
+DestroyExistingIn(CoreGui)
+DestroyExistingIn(PlayerGui)
 ​-- ============================================================================
 -- 2. CONFIGURATION, STRINGS & THEME PALETTES
 -- ============================================================================
-​export type ThemePalette = {
-Name: string,
-Description: string,
-Background: Color3,
-BackgroundSecondary: Color3,
-Panel: Color3,
-PanelElevated: Color3,
-Border: Color3,
-BorderActive: Color3,
-Accent: Color3,
-AccentBright: Color3,
-TextPrimary: Color3,
-TextSecondary: Color3,
-TextMuted: Color3,
-}
 ​local SEMANTIC_COLORS = {
-Success = Color3.fromHex("#63D6A0"),
-Warning = Color3.fromHex("#E8BD68"),
-Error = Color3.fromHex("#E47777"),
+Success = HexToColor3("#63D6A0"),
+Warning = HexToColor3("#E8BD68"),
+Error = HexToColor3("#E47777"),
 }
 ​local CONFIG = {
 AppName = "SHITARO // CYBERCORE",
@@ -96,79 +171,79 @@ LegalNotice = "NOTICE: Designed exclusively as a native client UI for your own R
 DEEP_CYBER = {
 Name = "DEEP CYBER",
 Description = "Deep obsidian surfaces with cold cobalt-blue terminal glow.",
-Background = Color3.fromHex("#05070D"),
-BackgroundSecondary = Color3.fromHex("#080D18"),
-Panel = Color3.fromHex("#0A1020"),
-PanelElevated = Color3.fromHex("#0D1628"),
-Border = Color3.fromHex("#172B4A"),
-BorderActive = Color3.fromHex("#347BCE"),
-Accent = Color3.fromHex("#287BFF"),
-AccentBright = Color3.fromHex("#55A8FF"),
-TextPrimary = Color3.fromHex("#DCEBFF"),
-TextSecondary = Color3.fromHex("#8298B8"),
-TextMuted = Color3.fromHex("#4E6384"),
+Background = HexToColor3("#05070D"),
+BackgroundSecondary = HexToColor3("#080D18"),
+Panel = HexToColor3("#0A1020"),
+PanelElevated = HexToColor3("#0D1628"),
+Border = HexToColor3("#172B4A"),
+BorderActive = HexToColor3("#347BCE"),
+Accent = HexToColor3("#287BFF"),
+AccentBright = HexToColor3("#55A8FF"),
+TextPrimary = HexToColor3("#DCEBFF"),
+TextSecondary = HexToColor3("#8298B8"),
+TextMuted = HexToColor3("#4E6384"),
 },
 ICE_BLUE = {
 Name = "ICE BLUE",
 Description = "Cryo-lab navy chassis with crisp cyan-ice telemetry accents.",
-Background = Color3.fromHex("#050A0F"),
-BackgroundSecondary = Color3.fromHex("#08121B"),
-Panel = Color3.fromHex("#0B1824"),
-PanelElevated = Color3.fromHex("#102233"),
-Border = Color3.fromHex("#1B3B54"),
-BorderActive = Color3.fromHex("#38BDF8"),
-Accent = Color3.fromHex("#0EA5E9"),
-AccentBright = Color3.fromHex("#7DD3FC"),
-TextPrimary = Color3.fromHex("#E6F6FF"),
-TextSecondary = Color3.fromHex("#89B0C9"),
-TextMuted = Color3.fromHex("#52748A"),
+Background = HexToColor3("#050A0F"),
+BackgroundSecondary = HexToColor3("#08121B"),
+Panel = HexToColor3("#0B1824"),
+PanelElevated = HexToColor3("#102233"),
+Border = HexToColor3("#1B3B54"),
+BorderActive = HexToColor3("#38BDF8"),
+Accent = HexToColor3("#0EA5E9"),
+AccentBright = HexToColor3("#7DD3FC"),
+TextPrimary = HexToColor3("#E6F6FF"),
+TextSecondary = HexToColor3("#89B0C9"),
+TextMuted = HexToColor3("#52748A"),
 },
 BLOOD_RED = {
 Name = "BLOOD RED",
 Description = "Dark bio-lab graphite paired with restrained crimson highlights.",
-Background = Color3.fromHex("#090608"),
-BackgroundSecondary = Color3.fromHex("#110B0E"),
-Panel = Color3.fromHex("#170F13"),
-PanelElevated = Color3.fromHex("#20141A"),
-Border = Color3.fromHex("#3D1E26"),
-BorderActive = Color3.fromHex("#B83B4A"),
-Accent = Color3.fromHex("#C93B4B"),
-AccentBright = Color3.fromHex("#EB5E6E"),
-TextPrimary = Color3.fromHex("#F5E1E4"),
-TextSecondary = Color3.fromHex("#B08990"),
-TextMuted = Color3.fromHex("#6E5056"),
+Background = HexToColor3("#090608"),
+BackgroundSecondary = HexToColor3("#110B0E"),
+Panel = HexToColor3("#170F13"),
+PanelElevated = HexToColor3("#20141A"),
+Border = HexToColor3("#3D1E26"),
+BorderActive = HexToColor3("#B83B4A"),
+Accent = HexToColor3("#C93B4B"),
+AccentBright = HexToColor3("#EB5E6E"),
+TextPrimary = HexToColor3("#F5E1E4"),
+TextSecondary = HexToColor3("#B08990"),
+TextMuted = HexToColor3("#6E5056"),
 },
 VIOLET_CORE = {
 Name = "VIOLET CORE",
 Description = "Shadowed indigo terminal housing with ultraviolet core energy.",
-Background = Color3.fromHex("#07060E"),
-BackgroundSecondary = Color3.fromHex("#0D0A1A"),
-Panel = Color3.fromHex("#130F24"),
-PanelElevated = Color3.fromHex("#1A1430"),
-Border = Color3.fromHex("#2F2454"),
-BorderActive = Color3.fromHex("#7C5CFF"),
-Accent = Color3.fromHex("#7C5CFF"),
-AccentBright = Color3.fromHex("#A78BFA"),
-TextPrimary = Color3.fromHex("#EAE6FF"),
-TextSecondary = Color3.fromHex("#988EC2"),
-TextMuted = Color3.fromHex("#5E5680"),
+Background = HexToColor3("#07060E"),
+BackgroundSecondary = HexToColor3("#0D0A1A"),
+Panel = HexToColor3("#130F24"),
+PanelElevated = HexToColor3("#1A1430"),
+Border = HexToColor3("#2F2454"),
+BorderActive = HexToColor3("#7C5CFF"),
+Accent = HexToColor3("#7C5CFF"),
+AccentBright = HexToColor3("#A78BFA"),
+TextPrimary = HexToColor3("#EAE6FF"),
+TextSecondary = HexToColor3("#988EC2"),
+TextMuted = HexToColor3("#5E5680"),
 },
 MONOCHROME = {
 Name = "MONOCHROME",
 Description = "Industrial matte black, brushed steel gray, and crisp white.",
-Background = Color3.fromHex("#070708"),
-BackgroundSecondary = Color3.fromHex("#0E0E10"),
-Panel = Color3.fromHex("#141417"),
-PanelElevated = Color3.fromHex("#1C1C21"),
-Border = Color3.fromHex("#2C2C34"),
-BorderActive = Color3.fromHex("#94A3B8"),
-Accent = Color3.fromHex("#CBD5E1"),
-AccentBright = Color3.fromHex("#F8FAFC"),
-TextPrimary = Color3.fromHex("#F1F5F9"),
-TextSecondary = Color3.fromHex("#94A3B8"),
-TextMuted = Color3.fromHex("#5B6472"),
+Background = HexToColor3("#070708"),
+BackgroundSecondary = HexToColor3("#0E0E10"),
+Panel = HexToColor3("#141417"),
+PanelElevated = HexToColor3("#1C1C21"),
+Border = HexToColor3("#2C2C34"),
+BorderActive = HexToColor3("#94A3B8"),
+Accent = HexToColor3("#CBD5E1"),
+AccentBright = HexToColor3("#F8FAFC"),
+TextPrimary = HexToColor3("#F1F5F9"),
+TextSecondary = HexToColor3("#94A3B8"),
+TextMuted = HexToColor3("#5B6472"),
 },
-} :: { [string]: ThemePalette },
+},
 }
 ​-- Default persistent settings
 local function GetDefaultSettings()
@@ -209,7 +284,7 @@ end
 -- ============================================================================
 ​local State = {
 Settings = GetDefaultSettings(),
-LocalSavedSnapshot = nil :: { [string]: any }?,
+LocalSavedSnapshot = nil,
 CurrentPage = "DASHBOARD",
 IsOpen = true,
 IsMinimized = false,
@@ -218,84 +293,84 @@ IsDestroyed = false,
 ListeningForKeybind = false,
 SessionStart = os.clock(),
 LastConfigOpTime = 0,
-ActivityLog = {} :: { { Time: string, Text: string } },
+ActivityLog = {},
 }
-​local Connections: { RBXScriptConnection } = {}
-local ActiveTweens: { [string]: Tween } = {}
-local ThemeBindings: { { Instance: Instance, Property: string, Role: string, CustomFn: ((ThemePalette) -> ())? } } = {}
-local SettingSyncControls: { [string]: { (any) -> () } } = {}
-local SoundObjects: { [string]: Sound } = {}
-local ActiveNotifications: { Frame } = {}
+​local Connections = {}
+local ActiveTweens = {}
+local ThemeBindings = {}
+local SettingSyncControls = {}
+local SoundObjects = {}
+local ActiveNotifications = {}
 ​-- Cached UI references
 local UI = {
-ScreenGui = nil :: ScreenGui?,
-MainWindow = nil :: Frame?,
-WindowScale = nil :: UIScale?,
-MainStroke = nil :: UIStroke?,
-GlowStroke = nil :: UIStroke?,
-ScanlineLayer = nil :: Frame?,
-NoiseLayer = nil :: Frame?,
-TopBar = nil :: Frame?,
-TitleLabel = nil :: TextLabel?,
-ClockLabel = nil :: TextLabel?,
-Sidebar = nil :: Frame?,
-SidebarToggleBtn = nil :: TextButton?,
-ContentArea = nil :: Frame?,
-PageContainer = nil :: Frame?,
-PageHeaderTitle = nil :: TextLabel?,
-PageHeaderCode = nil :: TextLabel?,
-StatusBar = nil :: Frame?,
-StatusBarLeft = nil :: TextLabel?,
-StatusBarTheme = nil :: TextLabel?,
-RestorePill = nil :: TextButton?,
-NotificationHolder = nil :: Frame?,
-NavButtons = {} :: { [string]: { Button: TextButton, Indicator: Frame, Title: TextLabel, Desc: TextLabel, Icon: TextLabel, Stroke: UIStroke } },
-Pages = {} :: { [string]: { Frame: ScrollingFrame, GridLayouts: { UIGridLayout }, PaddingList: { UIPadding }, Code: string, Title: string } },
+ScreenGui = nil,
+MainWindow = nil,
+WindowScale = nil,
+MainStroke = nil,
+GlowStroke = nil,
+ScanlineLayer = nil,
+NoiseLayer = nil,
+TopBar = nil,
+TitleLabel = nil,
+ClockLabel = nil,
+Sidebar = nil,
+SidebarToggleBtn = nil,
+ContentArea = nil,
+PageContainer = nil,
+PageHeaderTitle = nil,
+PageHeaderCode = nil,
+StatusBar = nil,
+StatusBarLeft = nil,
+StatusBarTheme = nil,
+RestorePill = nil,
+NotificationHolder = nil,
+NavButtons = {},
+Pages = {},
 -- Dashboard live value labels
-DashStatusVal = nil :: TextLabel?,
-DashThemeVal = nil :: TextLabel?,
-DashModulesVal = nil :: TextLabel?,
-DashSessionVal = nil :: TextLabel?,
-ActivityListFrame = nil :: Frame?,
+DashStatusVal = nil,
+DashThemeVal = nil,
+DashModulesVal = nil,
+DashSessionVal = nil,
+ActivityListFrame = nil,
 -- Theme cards
-ThemeCards = {} :: { [string]: { Card: Frame, Badge: TextLabel, Stroke: UIStroke } },
+ThemeCards = {},
 -- Config status label
-ConfigStatusLabel = nil :: TextLabel?,
+ConfigStatusLabel = nil,
 -- Keybind button ref
-KeybindButton = nil :: TextButton?,
+KeybindButton = nil,
 }
 ​-- ============================================================================
 -- 4. CORE UTILITIES (CONNECTIONS, TWEENS, COLORS, AUDIO, LOGGING)
 -- ============================================================================
-​local function Connect(signal: RBXScriptSignal, callback: (...any) -> ()): RBXScriptConnection
+​local function Connect(signal, callback)
 local conn = signal:Connect(callback)
 table.insert(Connections, conn)
 return conn
 end
-​local function GetTheme(): ThemePalette
+​local function GetTheme()
 local key = State.Settings.Theme
 return CONFIG.Themes[key] or CONFIG.Themes.DEEP_CYBER
 end
-​local function AdjustColorBrightness(color: Color3, brightnessPercent: number): Color3
+​local function AdjustColorBrightness(color, brightnessPercent)
 local h, s, v = color:ToHSV()
 local factor = math.clamp(brightnessPercent / 100, 0.35, 1.25)
 return Color3.fromHSV(h, s, math.clamp(v * factor, 0.15, 1))
 end
-​local function GetEffectiveAccent(): Color3
+​local function GetEffectiveAccent()
 return AdjustColorBrightness(GetTheme().Accent, State.Settings.AccentBrightness)
 end
-​local function GetEffectiveAccentBright(): Color3
+​local function GetEffectiveAccentBright()
 return AdjustColorBrightness(GetTheme().AccentBright, State.Settings.AccentBrightness)
 end
-​local function GetBorderTransparency(): number
+​local function GetBorderTransparency()
 local intensity = math.clamp(State.Settings.BorderIntensity, 0, 100)
 -- 100% intensity -> 0.0 transparency; 0% intensity -> 0.88 transparency
 return math.clamp(0.88 - (intensity / 100) * 0.88, 0, 0.88)
 end
-​local function GetPanelTransparency(): number
+​local function GetPanelTransparency()
 return math.clamp(State.Settings.PanelTransparency / 100, 0, 0.30)
 end
-​local function CancelTween(key: string)
+​local function CancelTween(key)
 local existing = ActiveTweens[key]
 if existing then
 pcall(function()
@@ -304,14 +379,7 @@ end)
 ActiveTweens[key] = nil
 end
 end
-​local function SafeTween(
-instance: Instance?,
-duration: number,
-props: { [string]: any },
-key: string?,
-easingStyle: Enum.EasingStyle?,
-easingDirection: Enum.EasingDirection?
-)
+​local function SafeTween(instance, duration, props, key, easingStyle, easingDirection)
 if State.IsDestroyed or not instance or not instance.Parent then
 return
 end
@@ -322,7 +390,7 @@ local effectiveDuration = duration / speed
 ​if not State.Settings.EnableAnimations or State.Settings.ReducedMotion or effectiveDuration <= 0.01 then
 for prop, val in pairs(props) do
 pcall(function()
-(instance :: any)[prop] = val
+(instance)[prop] = val
 end)
 end
 return
@@ -346,12 +414,12 @@ tween:Play()
 else
 for prop, val in pairs(props) do
 pcall(function()
-(instance :: any)[prop] = val
+(instance)[prop] = val
 end)
 end
 end
 end
-​local function BindTheme(instance: Instance, property: string, role: string, customFn: ((ThemePalette) -> ())?)
+​local function BindTheme(instance, property, role, customFn)
 table.insert(ThemeBindings, {
 Instance = instance,
 Property = property,
@@ -359,13 +427,13 @@ Role = role,
 CustomFn = customFn,
 })
 end
-​local function RegisterSettingControl(settingKey: string, updateFn: (any) -> ())
+​local function RegisterSettingControl(settingKey, updateFn)
 if not SettingSyncControls[settingKey] then
 SettingSyncControls[settingKey] = {}
 end
 table.insert(SettingSyncControls[settingKey], updateFn)
 end
-​local function BroadcastSetting(settingKey: string, value: any)
+​local function BroadcastSetting(settingKey, value)
 State.Settings[settingKey] = value
 local listeners = SettingSyncControls[settingKey]
 if listeners then
@@ -374,7 +442,7 @@ pcall(fn, value)
 end
 end
 end
-​local function InitSounds(parent: Instance)
+​local function InitSounds(parent)
 local folder = Instance.new("Folder")
 folder.Name = "CyberCoreSounds"
 folder.Parent = parent
@@ -387,7 +455,7 @@ sound.Parent = folder
 SoundObjects[slot] = sound
 end
 end
-​local function PlaySound(slot: string): boolean
+​local function PlaySound(slot)
 if State.IsDestroyed or not State.Settings.EnableSounds then
 return false
 end
@@ -401,7 +469,7 @@ sound:Play()
 end)
 return ok
 end
-​local function GetFormattedTime(): string
+​local function GetFormattedTime()
 local ok, result = pcall(function()
 return os.date("%H:%M:%S")
 end)
@@ -411,15 +479,15 @@ end
 return "00:00:00"
 end
 ​-- Forward declarations for functions used across components
-local RefreshDashboardStats: () -> ()
-local RefreshActivityUI: () -> ()
-local ApplyVisualSettings: () -> ()
-local ApplyResponsiveLayout: () -> ()
-local ApplyTheme: (themeKey: string) -> ()
-local SwitchPage: (pageId: string) -> ()
-local CreateNotification: (options: { Title: string, Message: string, Type: string?, Duration: number? }) -> ()
-local Cleanup: () -> ()
-​local function LogActivity(text: string)
+local RefreshDashboardStats
+local RefreshActivityUI
+local ApplyVisualSettings
+local ApplyResponsiveLayout
+local ApplyTheme
+local SwitchPage
+local CreateNotification
+local Cleanup
+​local function LogActivity(text)
 if State.IsDestroyed then
 return
 end
@@ -440,13 +508,13 @@ end
 ​-- ============================================================================
 -- 5. REUSABLE UI COMPONENTS (SECTION 12)
 -- ============================================================================
-​local function AddCorner(parent: Instance, radius: number): UICorner
+​local function AddCorner(parent, radius)
 local corner = Instance.new("UICorner")
 corner.CornerRadius = UDim.new(0, radius)
 corner.Parent = parent
 return corner
 end
-​local function AddStroke(parent: Instance, color: Color3, thickness: number, transparency: number?): UIStroke
+​local function AddStroke(parent, color, thickness, transparency)
 local stroke = Instance.new("UIStroke")
 stroke.Color = color
 stroke.Thickness = thickness
@@ -455,7 +523,7 @@ stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 stroke.Parent = parent
 return stroke
 end
-​local function AddCornerBrackets(parent: Frame)
+​local function AddCornerBrackets(parent)
 -- Subtle CyberCore industrial corner ticks (4 tiny L-shaped accents)
 local theme = GetTheme()
 local size = 10
@@ -492,7 +560,7 @@ BindTheme(vBar, "BackgroundColor3", "AccentBright")
 end
 end
 ​-- Component: CreateDivider
-local function CreateDivider(parent: Instance, layoutOrder: number?): Frame
+local function CreateDivider(parent, layoutOrder)
 local div = Instance.new("Frame")
 div.Name = "Divider"
 div.Size = UDim2.new(1, 0, 0, 1)
@@ -507,7 +575,7 @@ BindTheme(div, "BackgroundColor3", "Border")
 return div
 end
 ​-- Component: CreateStatusLabel
-local function CreateStatusLabel(parent: Instance, initialText: string, statusType: string?): TextLabel
+local function CreateStatusLabel(parent, initialText, statusType)
 local lbl = Instance.new("TextLabel")
 lbl.Name = "StatusLabel"
 lbl.Size = UDim2.new(1, 0, 0, 24)
@@ -531,7 +599,7 @@ lbl.Parent = parent
 return lbl
 end
 ​-- Component: CreateSection
-local function CreateSection(parent: Instance, options: { Code: string?, Title: string, Description: string?, LayoutOrder: number? }): Frame
+local function CreateSection(parent, options)
 local theme = GetTheme()
 local sec = Instance.new("Frame")
 sec.Name = "Section_" .. options.Title:gsub("%s+", "")
@@ -602,7 +670,7 @@ end
 return sec
 end
 ​-- Component: CreateCard
-local function CreateCard(parent: Instance, options: { Title: string?, Subtitle: string?, LayoutOrder: number?, MinHeight: number? }): (Frame, Frame)
+local function CreateCard(parent, options)
 local theme = GetTheme()
 local card = Instance.new("Frame")
 card.Name = "Card_" .. (options.Title and options.Title:gsub("%s+", "") or "Panel")
@@ -670,13 +738,7 @@ end
 ​return card, container
 end
 ​-- Component: CreateButton
-local function CreateButton(parent: Instance, options: {
-Text: string,
-Variant: string?, -- "Primary" | "Secondary" | "Danger"
-LayoutOrder: number?,
-Height: number?,
-Callback: (() -> ())?,
-}): TextButton
+local function CreateButton(parent, options)
 local theme = GetTheme()
 local variant = options.Variant or "Secondary"
 ​local btn = Instance.new("TextButton")
@@ -691,7 +753,7 @@ btn.LayoutOrder = options.LayoutOrder or 10
 btn.Parent = parent
 ​AddCorner(btn, 4)
 local stroke = AddStroke(btn, theme.Border, 1, 0.15)
-​local function getBaseColors(): (Color3, Color3, Color3)
+​local function getBaseColors()
 local t = GetTheme()
 if variant == "Primary" then
 return GetEffectiveAccent(), GetEffectiveAccentBright(), Color3.fromRGB(245, 250, 255)
@@ -716,11 +778,14 @@ if State.IsDestroyed then return end
 PlaySound("Hover")
 if State.Settings.HoverAnimation then
 local t = GetTheme()
-local hoverBg = if variant == "Primary" then GetEffectiveAccentBright()
-elseif variant == "Danger" then Color3.fromRGB(68, 26, 32)
-else t.Border
+local hoverBg = t.Border
+if variant == "Primary" then
+hoverBg = GetEffectiveAccentBright()
+elseif variant == "Danger" then
+hoverBg = Color3.fromRGB(68, 26, 32)
+end
 SafeTween(btn, 0.14, { BackgroundColor3 = hoverBg }, tostring(btn) .. "_bg")
-SafeTween(stroke, 0.14, { Color = if variant == "Danger" then SEMANTIC_COLORS.Error else GetEffectiveAccentBright() }, tostring(btn) .. "_st")
+SafeTween(stroke, 0.14, { Color = iff(variant == "Danger", SEMANTIC_COLORS.Error, GetEffectiveAccentBright()) }, tostring(btn) .. "_st")
 end
 end)
 ​Connect(btn.MouseLeave, function()
@@ -752,16 +817,9 @@ end)
 ​return btn
 end
 ​-- Component: CreateToggle
-local function CreateToggle(parent: Instance, options: {
-Title: string,
-Description: string?,
-Default: boolean?,
-SettingKey: string?,
-LayoutOrder: number?,
-Callback: ((boolean) -> ())?,
-}): (Frame, (boolean, boolean?) -> ())
+local function CreateToggle(parent, options)
 local theme = GetTheme()
-local currentVal = if options.Default ~= nil then options.Default else false
+local currentVal = iff(options.Default ~= nil, options.Default, false)
 ​local row = Instance.new("TextButton")
 row.Name = "Toggle_" .. options.Title:gsub("%s+", "")
 row.Size = UDim2.new(1, 0, 0, options.Description and 48 or 36)
@@ -855,17 +913,17 @@ knob.AnchorPoint = Vector2.new(0, 0.5)
 knob.BorderSizePixel = 0
 knob.Parent = track
 AddCorner(knob, 2)
-​local function renderVisual(animate: boolean)
+​local function renderVisual(animate)
 local t = GetTheme()
 local accent = GetEffectiveAccent()
 local accentBright = GetEffectiveAccentBright()
-local dur = if animate then 0.14 else 0
-​stateLbl.Text = if currentVal then "ON" else "OFF"
-stateLbl.TextColor3 = if currentVal then accentBright else t.TextMuted
-​local targetTrackColor = if currentVal then accent else t.BackgroundSecondary
-local targetStrokeColor = if currentVal then accentBright else t.Border
-local targetKnobPos = if currentVal then UDim2.new(1, -17, 0.5, 0) else UDim2.new(0, 3, 0.5, 0)
-local targetKnobColor = if currentVal then Color3.fromRGB(240, 248, 255) else t.TextMuted
+local dur = iff(animate, 0.14, 0)
+​stateLbl.Text = iff(currentVal, "ON", "OFF")
+stateLbl.TextColor3 = iff(currentVal, accentBright, t.TextMuted)
+​local targetTrackColor = iff(currentVal, accent, t.BackgroundSecondary)
+local targetStrokeColor = iff(currentVal, accentBright, t.Border)
+local targetKnobPos = iff(currentVal, UDim2.new(1, -17, 0.5, 0), UDim2.new(0), 3, 0.5, 0)
+local targetKnobColor = iff(currentVal, Color3.fromRGB(240, 248, 255), t.TextMuted)
 ​SafeTween(track, dur, { BackgroundColor3 = targetTrackColor }, tostring(track) .. "_bg")
 SafeTween(trackStroke, dur, { Color = targetStrokeColor }, tostring(track) .. "_st")
 SafeTween(knob, dur, { Position = targetKnobPos, BackgroundColor3 = targetKnobColor }, tostring(knob) .. "_pos")
@@ -874,7 +932,7 @@ end
 BindTheme(track, "BackgroundColor3", "Custom", function()
 renderVisual(false)
 end)
-​local function setValue(newVal: boolean, silent: boolean?)
+​local function setValue(newVal, silent)
 if type(newVal) ~= "boolean" then
 return
 end
@@ -922,18 +980,7 @@ end)
 ​return row, setValue
 end
 ​-- Component: CreateSlider
-local function CreateSlider(parent: Instance, options: {
-Title: string,
-Description: string?,
-Min: number,
-Max: number,
-Step: number?,
-Default: number,
-Suffix: string?,
-SettingKey: string?,
-LayoutOrder: number?,
-Callback: ((number) -> ())?,
-}): (Frame, (number, boolean?) -> ())
+local function CreateSlider(parent, options)
 local theme = GetTheme()
 local minVal = options.Min
 local maxVal = options.Max
@@ -1046,13 +1093,13 @@ thumb.BorderSizePixel = 0
 thumb.Parent = barBg
 AddCorner(thumb, 2)
 BindTheme(thumb, "BackgroundColor3", "AccentBright")
-​local function formatValue(v: number): string
+​local function formatValue(v)
 if step < 1 then
 return string.format("%.1f%s", v, suffix)
 end
 return string.format("%d%s", math.floor(v + 0.5), suffix)
 end
-​local function snapValue(v: number): number
+​local function snapValue(v)
 local clamped = math.clamp(v, minVal, maxVal)
 local snapped = math.floor(((clamped - minVal) / step) + 0.5) * step + minVal
 -- Eliminate floating point artifacts
@@ -1060,12 +1107,12 @@ snapped = math.floor(snapped * 1000 + 0.5) / 1000
 return math.clamp(snapped, minVal, maxVal)
 end
 ​local function renderVisual()
-local alpha = if maxVal > minVal then math.clamp((currentVal - minVal) / (maxVal - minVal), 0, 1) else 0
+local alpha = iff(maxVal > minVal, math.clamp((currentVal - minVal) / (maxVal - minVal), 0, 1), 0)
 fill.Size = UDim2.new(alpha, 0, 1, 0)
 thumb.Position = UDim2.new(alpha, 0, 0.5, 0)
 valLbl.Text = formatValue(currentVal)
 end
-​local function setValue(newVal: number, silent: boolean?)
+​local function setValue(newVal, silent)
 if type(newVal) ~= "number" or newVal ~= newVal then
 return
 end
@@ -1085,7 +1132,7 @@ end
 end
 end
 end
-​local function updateFromInputX(inputX: number)
+​local function updateFromInputX(inputX)
 local absPos = barBg.AbsolutePosition.X
 local absSize = barBg.AbsoluteSize.X
 if absSize <= 0 then
@@ -1104,20 +1151,20 @@ renderVisual()
 end
 end)
 end
-​Connect(hitArea.InputBegan, function(input: InputObject)
+​Connect(hitArea.InputBegan, function(input)
 if State.IsDestroyed then return end
 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 dragging = true
 updateFromInputX(input.Position.X)
 end
 end)
-​Connect(UserInputService.InputChanged, function(input: InputObject)
+​Connect(UserInputService.InputChanged, function(input)
 if State.IsDestroyed or not dragging then return end
 if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 updateFromInputX(input.Position.X)
 end
 end)
-​Connect(UserInputService.InputEnded, function(input: InputObject)
+​Connect(UserInputService.InputEnded, function(input)
 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 dragging = false
 end
@@ -1125,14 +1172,7 @@ end)
 ​return box, setValue
 end
 ​-- Component: CreateDropdown
-local function CreateDropdown(parent: Instance, options: {
-Title: string,
-Options: { string },
-Default: string?,
-SettingKey: string?,
-LayoutOrder: number?,
-Callback: ((string) -> ())?,
-}): (Frame, (string, boolean?) -> ())
+local function CreateDropdown(parent, options)
 local theme = GetTheme()
 local items = options.Options
 local selected = options.Default or items[1] or "None"
@@ -1226,23 +1266,23 @@ listPad.Parent = listFrame
 listLayout.SortOrder = Enum.SortOrder.LayoutOrder
 listLayout.Padding = UDim.new(0, 2)
 listLayout.Parent = listFrame
-​local function setExpanded(open: boolean)
+​local function setExpanded(open)
 expanded = open
-arrow.Text = if expanded then "^" else "v"
+arrow.Text = iff(expanded, "^", "v")
 if expanded then
 local targetH = math.min(#items * 30 + 10, 148)
 listFrame.Visible = true
 SafeTween(listFrame, 0.14, { Size = UDim2.new(1, 0, 0, targetH) }, tostring(listFrame) .. "_h")
 else
 SafeTween(listFrame, 0.12, { Size = UDim2.new(1, 0, 0, 0) }, tostring(listFrame) .. "_h")
-task.delay(0.13, function()
+tDelay(0.13, function()
 if not expanded and listFrame and listFrame.Parent then
 listFrame.Visible = false
 end
 end)
 end
 end
-​local function setValue(val: string, silent: boolean?)
+​local function setValue(val, silent)
 if type(val) ~= "string" then return end
 selected = val
 selText.Text = selected
@@ -1306,16 +1346,7 @@ end)
 ​return wrapper, setValue
 end
 ​-- Component: CreateTextInput
-local function CreateTextInput(parent: Instance, options: {
-Title: string,
-Placeholder: string?,
-Default: string?,
-MaxLength: number?,
-Validate: ((string) -> (boolean, string?))?,
-SettingKey: string?,
-LayoutOrder: number?,
-Callback: ((string) -> ())?,
-}): (Frame, (string) -> ())
+local function CreateTextInput(parent, options)
 local theme = GetTheme()
 local maxLen = options.MaxLength or 32
 ​local wrapper = Instance.new("Frame")
@@ -1409,7 +1440,7 @@ warn("[CYBERCORE UI] TextInput callback error (" .. options.Title .. "): " .. to
 end
 end
 end)
-​local function setText(v: string)
+​local function setText(v)
 box.Text = string.sub(v, 1, maxLen)
 errLbl.Visible = false
 end
@@ -1423,13 +1454,7 @@ end
 ​return wrapper, setText
 end
 ​-- Component: CreateKeybindDisplay
-local function CreateKeybindDisplay(parent: Instance, options: {
-Title: string,
-Description: string?,
-DefaultKey: string,
-LayoutOrder: number?,
-Callback: ((string) -> ())?,
-}): (Frame, TextButton)
+local function CreateKeybindDisplay(parent, options)
 local theme = GetTheme()
 ​local row = Instance.new("Frame")
 row.Name = "Keybind_" .. options.Title:gsub("%s+", "")
@@ -1514,7 +1539,7 @@ end)
 ​return row, keyBtn
 end
 ​-- Component: CreateNotification
-CreateNotification = function(options: { Title: string, Message: string, Type: string?, Duration: number? })
+CreateNotification = function(options)
 if State.IsDestroyed or not UI.NotificationHolder then
 return
 end
@@ -1527,10 +1552,14 @@ end
 end
 ​local theme = GetTheme()
 local notifType = options.Type or "Info"
-local accentColor = if notifType == "Success" then SEMANTIC_COLORS.Success
-elseif notifType == "Warning" then SEMANTIC_COLORS.Warning
-elseif notifType == "Error" then SEMANTIC_COLORS.Error
-else GetEffectiveAccentBright()
+local accentColor = GetEffectiveAccentBright()
+if notifType == "Success" then
+accentColor = SEMANTIC_COLORS.Success
+elseif notifType == "Warning" then
+accentColor = SEMANTIC_COLORS.Warning
+elseif notifType == "Error" then
+accentColor = SEMANTIC_COLORS.Error
+end
 ​local card = Instance.new("Frame")
 card.Name = "Notification"
 card.Size = UDim2.new(1, 0, 0, 0)
@@ -1585,13 +1614,13 @@ mLbl.Parent = inner
 ​table.insert(ActiveNotifications, card)
 SafeTween(card, 0.18, { BackgroundTransparency = 0.06 }, tostring(card) .. "_in")
 ​local duration = math.clamp(options.Duration or 3.2, 1.2, 10)
-task.delay(duration, function()
+tDelay(duration, function()
 if State.IsDestroyed or not card or not card.Parent then
 return
 end
 SafeTween(card, 0.18, { BackgroundTransparency = 1 }, tostring(card) .. "_out")
 SafeTween(st, 0.18, { Transparency = 1 }, tostring(st) .. "_out")
-task.delay(0.20, function()
+tDelay(0.20, function()
 local idx = table.find(ActiveNotifications, card)
 if idx then
 table.remove(ActiveNotifications, idx)
@@ -1606,14 +1635,19 @@ end
 -- 6. STRUCTURAL SHELL COMPONENTS (WINDOW, TOPBAR, SIDEBAR, PAGE)
 -- ============================================================================
 ​-- Component: CreateWindow
-local function CreateWindow(): (ScreenGui, Frame)
+local function CreateWindow()
 local theme = GetTheme()
 ​local screenGui = Instance.new("ScreenGui")
 screenGui.Name = EXISTING_GUI_NAME
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.IgnoreGuiInset = false
-screenGui.Parent = PlayerGui
+if type(syn) == "table" and type(syn.protect_gui) == "function" then
+pcall(syn.protect_gui, screenGui)
+elseif type(protectgui) == "function" then
+pcall(protectgui, screenGui)
+end
+screenGui.Parent = GetGuiParent()
 UI.ScreenGui = screenGui
 ​-- Ensure external destruction triggers Cleanup
 Connect(screenGui.Destroying, function()
@@ -1736,11 +1770,11 @@ UI.RestorePill = restorePill
 ​return screenGui, mainWindow
 end
 ​-- Helper to clamp window position inside viewport
-local function ClampWindowPosition(pos: UDim2): UDim2
+local function ClampWindowPosition(pos)
 if not UI.MainWindow then return pos end
 local cam = workspace.CurrentCamera
-local vp = if cam then cam.ViewportSize else Vector2.new(1920, 1080)
-local scale = if UI.WindowScale then UI.WindowScale.Scale else 1
+local vp = iff(cam, cam.ViewportSize, Vector2.new(1920), 1080)
+local scale = iff(UI.WindowScale, UI.WindowScale.Scale, 1)
 local halfW = (UI.MainWindow.AbsoluteSize.X * 0.5)
 local halfH = (UI.MainWindow.AbsoluteSize.Y * 0.5)
 if halfW <= 0 then
@@ -1758,7 +1792,7 @@ local clampedY = math.clamp(py, minY, maxY)
 return UDim2.fromOffset(clampedX, clampedY)
 end
 ​-- Set window visibility / minimize state cleanly
-local function SetWindowOpen(open: boolean)
+local function SetWindowOpen(open)
 if State.IsDestroyed or not UI.MainWindow or not UI.RestorePill then
 return
 end
@@ -1779,7 +1813,7 @@ UI.MainWindow.Visible = false
 UI.RestorePill.Visible = true
 end
 end
-​local function SetWindowMinimized(minimized: boolean)
+​local function SetWindowMinimized(minimized)
 if State.IsDestroyed or not UI.MainWindow or not UI.RestorePill then
 return
 end
@@ -1795,7 +1829,7 @@ LogActivity("Interface restored")
 end
 end
 ​-- Component: CreateTopBar
-local function CreateTopBar(parent: Frame): Frame
+local function CreateTopBar(parent)
 local theme = GetTheme()
 ​local topBar = Instance.new("Frame")
 topBar.Name = "TopBar"
@@ -1850,7 +1884,7 @@ UI.SidebarToggleBtn = menuBtn
 PlaySound("Click")
 BroadcastSetting("ShowSidebar", not State.Settings.ShowSidebar)
 ApplyResponsiveLayout()
-LogActivity(if State.Settings.ShowSidebar then "Sidebar shown" else "Sidebar hidden")
+LogActivity(iff(State.Settings.ShowSidebar, "Sidebar shown", "Sidebar hidden"))
 end)
 ​-- Monogram badge
 local mono = Instance.new("TextLabel")
@@ -2000,8 +2034,8 @@ end)
 local dragging = false
 local dragStart = Vector2.zero
 local startPos = UDim2.new()
-local dragInput: InputObject? = nil
-​Connect(topBar.InputBegan, function(input: InputObject)
+local dragInput = nil
+​Connect(topBar.InputBegan, function(input)
 if State.IsDestroyed or UserInputService:GetFocusedTextBox() then
 return
 end
@@ -2015,7 +2049,7 @@ startPos = UDim2.fromOffset(absCenter.X, absCenter.Y)
 end
 end
 end)
-​Connect(UserInputService.InputChanged, function(input: InputObject)
+​Connect(UserInputService.InputChanged, function(input)
 if State.IsDestroyed or not dragging or not UI.MainWindow then
 return
 end
@@ -2025,7 +2059,7 @@ local target = UDim2.fromOffset(startPos.X.Offset + delta.X, startPos.Y.Offset +
 UI.MainWindow.Position = ClampWindowPosition(target)
 end
 end)
-​Connect(UserInputService.InputEnded, function(input: InputObject)
+​Connect(UserInputService.InputEnded, function(input)
 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 dragging = false
 dragInput = nil
@@ -2044,7 +2078,7 @@ local NAV_ITEMS = {
 { Id = "CONFIG", Icon = "07", Title = "CONFIG", Desc = "Save & load settings" },
 { Id = "ABOUT", Icon = "08", Title = "ABOUT", Desc = "Version & project info" },
 }
-​local function CreateSidebar(parent: Frame): Frame
+​local function CreateSidebar(parent)
 local theme = GetTheme()
 ​local sidebar = Instance.new("Frame")
 sidebar.Name = "Sidebar"
@@ -2195,7 +2229,7 @@ local avStroke = AddStroke(avatar, theme.BorderActive, 1, 0.35)
 BindTheme(avatar, "BackgroundColor3", "PanelElevated")
 BindTheme(avStroke, "Color", "BorderActive")
 ​-- Safe async avatar load
-task.spawn(function()
+tSpawn(function()
 local ok, thumb = pcall(function()
 return Players:GetUserThumbnailAsync(
 LocalPlayer.UserId,
@@ -2258,7 +2292,7 @@ end)
 ​return sidebar
 end
 ​-- Component: CreatePage
-local function CreatePage(parent: Frame, options: { Id: string, Code: string, Title: string }): ScrollingFrame
+local function CreatePage(parent, options)
 local scroll = Instance.new("ScrollingFrame")
 scroll.Name = "Page_" .. options.Id
 scroll.Size = UDim2.fromScale(1, 1)
@@ -2292,7 +2326,7 @@ Title = options.Title,
 ​return scroll
 end
 ​-- Helper to create a responsive 2-column grid container inside a page
-local function CreateResponsiveGrid(pageId: string, parent: Instance, layoutOrder: number, cellHeight: number?): Frame
+local function CreateResponsiveGrid(pageId, parent, layoutOrder, cellHeight)
 local gridFrame = Instance.new("Frame")
 gridFrame.Name = "GridContainer_" .. layoutOrder
 gridFrame.Size = UDim2.new(1, 0, 0, 0)
@@ -2313,7 +2347,7 @@ end
 ​-- ============================================================================
 -- 7. THEME & PAGE SWITCHING ENGINE
 -- ============================================================================
-​ApplyTheme = function(themeKey: string)
+​ApplyTheme = function(themeKey)
 local theme = CONFIG.Themes[themeKey]
 if not theme then
 warn("[CYBERCORE UI] Unknown theme: " .. tostring(themeKey))
@@ -2328,7 +2362,7 @@ if inst and inst.Parent then
 if binding.CustomFn then
 pcall(binding.CustomFn, theme)
 else
-local colorVal: Color3? = nil
+local colorVal = nil
 if binding.Role == "Accent" then
 colorVal = accent
 elseif binding.Role == "AccentBright" then
@@ -2336,11 +2370,11 @@ colorVal = accentBright
 elseif binding.Role == "BorderActive" then
 colorVal = AdjustColorBrightness(theme.BorderActive, State.Settings.AccentBrightness)
 else
-colorVal = (theme :: any)[binding.Role]
+colorVal = (theme)[binding.Role]
 end
 if colorVal then
 pcall(function()
-(inst :: any)[binding.Property] = colorVal
+(inst)[binding.Property] = colorVal
 end)
 end
 end
@@ -2349,24 +2383,24 @@ end
 ​-- Update NavButtons to match new palette
 for id, nav in pairs(UI.NavButtons) do
 local isActive = (id == State.CurrentPage)
-nav.Button.BackgroundColor3 = if isActive then theme.PanelElevated else theme.Panel
-nav.Button.BackgroundTransparency = if isActive then 0.05 else 0.65
-nav.Stroke.Color = if isActive then accent else theme.Border
-nav.Stroke.Transparency = if isActive then 0.15 else 0.75
+nav.Button.BackgroundColor3 = iff(isActive, theme.PanelElevated, theme.Panel)
+nav.Button.BackgroundTransparency = iff(isActive, 0.05, 0.65)
+nav.Stroke.Color = iff(isActive, accent, theme.Border)
+nav.Stroke.Transparency = iff(isActive, 0.15, 0.75)
 nav.Indicator.BackgroundColor3 = accentBright
-nav.Indicator.BackgroundTransparency = if isActive then 0 else 1
-nav.Icon.BackgroundColor3 = if isActive then accent else theme.PanelElevated
-nav.Icon.TextColor3 = if isActive then Color3.fromRGB(245, 250, 255) else theme.TextSecondary
-nav.Title.TextColor3 = if isActive then theme.TextPrimary else theme.TextSecondary
+nav.Indicator.BackgroundTransparency = iff(isActive, 0, 1)
+nav.Icon.BackgroundColor3 = iff(isActive, accent, theme.PanelElevated)
+nav.Icon.TextColor3 = iff(isActive, Color3.fromRGB(245, 250, 255), theme.TextSecondary)
+nav.Title.TextColor3 = iff(isActive, theme.TextPrimary, theme.TextSecondary)
 nav.Desc.TextColor3 = theme.TextMuted
 end
 ​-- Update Theme Preview Cards
 for key, cardRef in pairs(UI.ThemeCards) do
 local selected = (key == themeKey)
-cardRef.Badge.Text = if selected then "ACTIVE" else "READY"
-cardRef.Badge.TextColor3 = if selected then SEMANTIC_COLORS.Success else theme.TextMuted
-cardRef.Stroke.Color = if selected then accentBright else theme.Border
-cardRef.Stroke.Thickness = if selected then 1.6 else 1
+cardRef.Badge.Text = iff(selected, "ACTIVE", "READY")
+cardRef.Badge.TextColor3 = iff(selected, SEMANTIC_COLORS.Success, theme.TextMuted)
+cardRef.Stroke.Color = iff(selected, accentBright, theme.Border)
+cardRef.Stroke.Thickness = iff(selected, 1.6, 1)
 end
 ​if UI.StatusBarTheme then
 UI.StatusBarTheme.Text = "THEME: " .. theme.Name
@@ -2376,7 +2410,7 @@ UI.DashThemeVal.Text = theme.Name
 end
 ​ApplyVisualSettings()
 end
-​SwitchPage = function(pageId: string)
+​SwitchPage = function(pageId)
 if State.IsDestroyed or not UI.Pages[pageId] then
 return
 end
@@ -2389,22 +2423,22 @@ local accentBright = GetEffectiveAccentBright()
 for id, nav in pairs(UI.NavButtons) do
 local isActive = (id == pageId)
 SafeTween(nav.Button, 0.16, {
-BackgroundColor3 = if isActive then theme.PanelElevated else theme.Panel,
-BackgroundTransparency = if isActive then 0.05 else 0.65,
+BackgroundColor3 = iff(isActive, theme.PanelElevated, theme.Panel),
+BackgroundTransparency = iff(isActive, 0.05, 0.65),
 }, tostring(nav.Button) .. "_nav")
 SafeTween(nav.Stroke, 0.16, {
-Color = if isActive then accent else theme.Border,
-Transparency = if isActive then 0.15 else 0.75,
+Color = iff(isActive, accent, theme.Border),
+Transparency = iff(isActive, 0.15, 0.75),
 }, tostring(nav.Stroke) .. "_nav")
 SafeTween(nav.Indicator, 0.16, {
-BackgroundTransparency = if isActive then 0 else 1,
+BackgroundTransparency = iff(isActive, 0, 1),
 }, tostring(nav.Indicator) .. "_nav")
 SafeTween(nav.Icon, 0.16, {
-BackgroundColor3 = if isActive then accent else theme.PanelElevated,
-TextColor3 = if isActive then Color3.fromRGB(245, 250, 255) else theme.TextSecondary,
+BackgroundColor3 = iff(isActive, accent, theme.PanelElevated),
+TextColor3 = iff(isActive, Color3.fromRGB(245, 250, 255), theme.TextSecondary),
 }, tostring(nav.Icon) .. "_nav")
 SafeTween(nav.Title, 0.16, {
-TextColor3 = if isActive then theme.TextPrimary else theme.TextSecondary,
+TextColor3 = iff(isActive, theme.TextPrimary, theme.TextSecondary),
 }, tostring(nav.Title) .. "_nav")
 end
 ​-- Switch visible page
@@ -2443,8 +2477,8 @@ local borderAlpha = GetBorderTransparency()
 SafeTween(UI.MainWindow, 0.15, { BackgroundTransparency = panelAlpha }, "main_alpha")
 end
 ​if UI.MainStroke then
-local glowThickness = if s.InterfaceGlow then 1.6 else 1.0
-local glowColor = if s.InterfaceGlow then GetEffectiveAccentBright() else GetTheme().Border
+local glowThickness = iff(s.InterfaceGlow, 1.6, 1.0)
+local glowColor = iff(s.InterfaceGlow, GetEffectiveAccentBright(), GetTheme()).Border
 SafeTween(UI.MainStroke, 0.16, {
 Thickness = glowThickness,
 Color = glowColor,
@@ -2469,7 +2503,7 @@ end
 end
 end
 ​-- Compact layout spacing adjustments
-local padPx = if s.CompactMode then 8 else 14
+local padPx = iff(s.CompactMode, 8, 14)
 for _, pageData in pairs(UI.Pages) do
 for _, pad in ipairs(pageData.PaddingList) do
 if pad and pad.Parent then
@@ -2485,7 +2519,7 @@ if State.IsDestroyed or not UI.MainWindow or not UI.WindowScale then
 return
 end
 ​local cam = workspace.CurrentCamera
-local vp = if cam then cam.ViewportSize else Vector2.new(1920, 1080)
+local vp = iff(cam, cam.ViewportSize, Vector2.new(1920), 1080)
 local isNarrow = vp.X < 780
 State.IsCompactViewport = isNarrow
 ​-- Compute base fit scale so the window never overflows any screen (1920x1080, 1366x768, tablets, phones)
@@ -2501,7 +2535,7 @@ finalScale = math.min(finalScale, math.max(0.45, math.min(maxScaleW, maxScaleH))
 ​UI.WindowScale.Scale = finalScale
 ​local showSidebar = State.Settings.ShowSidebar
 local showStatus = State.Settings.ShowStatusBar
-local statusH = if showStatus then CONFIG.StatusBarHeight else 0
+local statusH = iff(showStatus, CONFIG.StatusBarHeight, 0)
 ​if UI.StatusBar then
 UI.StatusBar.Visible = showStatus
 end
@@ -2510,7 +2544,7 @@ UI.Sidebar.Visible = showSidebar
 UI.Sidebar.Size = UDim2.new(0, CONFIG.SidebarWidth, 1, -(CONFIG.TopBarHeight + statusH))
 end
 ​if UI.ContentArea then
-local leftOffset = if showSidebar then CONFIG.SidebarWidth else 0
+local leftOffset = iff(showSidebar, CONFIG.SidebarWidth, 0)
 UI.ContentArea.Position = UDim2.fromOffset(leftOffset, CONFIG.TopBarHeight)
 UI.ContentArea.Size = UDim2.new(1, -leftOffset, 1, -(CONFIG.TopBarHeight + statusH))
 end
@@ -2550,7 +2584,7 @@ s.EnableSounds,
 }
 for _, enabled in ipairs(trackedToggles) do
 if enabled then
-activeCount += 1
+activeCount = activeCount + 1
 end
 end
 ​if UI.DashStatusVal then
@@ -2595,7 +2629,7 @@ line.BackgroundTransparency = 1
 line.Font = CONFIG.Fonts.Mono
 line.Text = string.format("[%s] >> %s", entry.Time, entry.Text)
 line.TextSize = 11
-line.TextColor3 = if i == 1 then theme.TextPrimary else theme.TextSecondary
+line.TextColor3 = iff(i == 1, theme.TextPrimary, theme.TextSecondary)
 line.TextXAlignment = Enum.TextXAlignment.Left
 line.TextTruncate = Enum.TextTruncate.AtEnd
 line.LayoutOrder = i
@@ -2605,7 +2639,7 @@ end
 ​-- ============================================================================
 -- 10. CONFIG SAVE / LOAD / RESET ENGINE (SAFE WHITELIST)
 -- ============================================================================
-​local function ExportSanitizedSettings(): { [string]: any }
+​local function ExportSanitizedSettings()
 local s = State.Settings
 return {
 InterfaceGlow = s.InterfaceGlow == true,
@@ -2630,11 +2664,11 @@ ShowSidebar = s.ShowSidebar == true,
 ShowStatusBar = s.ShowStatusBar == true,
 ToggleKey = tostring(s.ToggleKey or "RightShift"),
 WindowTitle = string.sub(tostring(s.WindowTitle or CONFIG.AppName), 1, 28),
-Theme = if CONFIG.Themes[s.Theme] then s.Theme else "DEEP_CYBER",
+Theme = iff(CONFIG.Themes[s.Theme], s.Theme, "DEEP_CYBER"),
 ConfigProfile = string.sub(tostring(s.ConfigProfile or "default"), 1, 24),
 }
 end
-​local function ApplySettingsTable(tbl: { [string]: any })
+​local function ApplySettingsTable(tbl)
 local defaults = GetDefaultSettings()
 for k, defaultVal in pairs(defaults) do
 local incoming = tbl[k]
@@ -2652,7 +2686,7 @@ ApplyVisualSettings()
 ApplyResponsiveLayout()
 RefreshDashboardStats()
 end
-​local function SetConfigStatus(msg: string, statusType: string)
+​local function SetConfigStatus(msg, statusType)
 if not UI.ConfigStatusLabel then return end
 UI.ConfigStatusLabel.Text = "[" .. GetFormattedTime() .. "] " .. msg
 if statusType == "Success" then
@@ -2674,7 +2708,33 @@ end
 State.LastConfigOpTime = now
 ​local payload = ExportSanitizedSettings()
 State.LocalSavedSnapshot = payload
-​local remote = ReplicatedStorage:FindFirstChild(CONFIG.RemoteName)
+​-- 1) Try Delta / executor local file persistence
+if type(writefile) == "function" and HttpService then
+local okEnc, encoded = pcall(function()
+return HttpService:JSONEncode(payload)
+end)
+if okEnc and type(encoded) == "string" then
+if type(isfolder) == "function" and type(makefolder) == "function" then
+pcall(function()
+if not isfolder("CyberCoreUI") then
+makefolder("CyberCoreUI")
+end
+end)
+end
+local filePath = "CyberCoreUI/config_" .. tostring(State.Settings.ConfigProfile) .. ".json"
+local okWrite, writeErr = pcall(writefile, filePath, encoded)
+if okWrite then
+SetConfigStatus("Saved profile to " .. filePath, "Success")
+CreateNotification({ Title = "CONFIG SAVED", Message = "Saved to " .. filePath, Type = "Success" })
+LogActivity("Config saved to file: " .. filePath)
+return
+else
+warn("[CYBERCORE UI] writefile failed: " .. tostring(writeErr))
+end
+end
+end
+​-- 2) Fallback to RemoteFunction DataStore (if running inside own Studio project)
+local remote = ReplicatedStorage:FindFirstChild(CONFIG.RemoteName)
 if remote and remote:IsA("RemoteFunction") then
 local ok, success, errMsg = pcall(function()
 return remote:InvokeServer("Save", State.Settings.ConfigProfile, payload)
@@ -2685,13 +2745,13 @@ CreateNotification({ Title = "CONFIG SAVED", Message = "Settings persisted via s
 LogActivity("Config saved to DataStore")
 else
 SetConfigStatus("Server save failed: " .. tostring(errMsg or success) .. " (stored locally for session).", "Warning")
-CreateNotification({ Title = "LOCAL SNAPSHOT SAVED", Message = "Server DataStore unavailable; kept in local session.", Type = "Warning" })
-LogActivity("Config saved locally (server fallback)")
+CreateNotification({ Title = "LOCAL SNAPSHOT SAVED", Message = "Stored in local session memory.", Type = "Warning" })
+LogActivity("Config saved locally (session)")
 end
 else
-SetConfigStatus("Saved locally for this session. Add CyberCore_ConfigServer for DataStore persistence.", "Success")
-CreateNotification({ Title = "SESSION CONFIG SAVED", Message = "Stored locally. Add ServerScript for cross-session saving.", Type = "Info" })
-LogActivity("Config snapshot saved (local session)")
+SetConfigStatus("Saved locally for this session.", "Success")
+CreateNotification({ Title = "SESSION CONFIG SAVED", Message = "Stored in local session memory.", Type = "Info" })
+LogActivity("Config snapshot saved (session)")
 end
 end
 ​local function LoadConfiguration()
@@ -2701,7 +2761,28 @@ SetConfigStatus("Rate limited: wait 2 seconds between config operations.", "Warn
 return
 end
 State.LastConfigOpTime = now
-​local remote = ReplicatedStorage:FindFirstChild(CONFIG.RemoteName)
+​-- 1) Try Delta / executor local file persistence
+if type(readfile) == "function" and type(isfile) == "function" and HttpService then
+local filePath = "CyberCoreUI/config_" .. tostring(State.Settings.ConfigProfile) .. ".json"
+local okExists, exists = pcall(isfile, filePath)
+if okExists and exists then
+local okRead, rawJson = pcall(readfile, filePath)
+if okRead and type(rawJson) == "string" then
+local okDec, decoded = pcall(function()
+return HttpService:JSONDecode(rawJson)
+end)
+if okDec and type(decoded) == "table" then
+ApplySettingsTable(decoded)
+SetConfigStatus("Loaded profile from " .. filePath, "Success")
+CreateNotification({ Title = "CONFIG LOADED", Message = "Restored from " .. filePath, Type = "Success" })
+LogActivity("Config loaded from file: " .. filePath)
+return
+end
+end
+end
+end
+​-- 2) Fallback to RemoteFunction DataStore
+local remote = ReplicatedStorage:FindFirstChild(CONFIG.RemoteName)
 if remote and remote:IsA("RemoteFunction") then
 local ok, success, dataOrErr = pcall(function()
 return remote:InvokeServer("Load", State.Settings.ConfigProfile)
@@ -2740,7 +2821,7 @@ end
 ​-- ============================================================================
 -- 11. BUILD ALL 8 PAGES
 -- ============================================================================
-​local function BuildPages(pageContainer: Frame)
+​local function BuildPages(pageContainer)
 -- ------------------------------------------------------------------------
 -- PAGE 1: DASHBOARD
 -- ------------------------------------------------------------------------
@@ -2752,7 +2833,7 @@ Description = CONFIG.Strings.DashboardDesc,
 LayoutOrder = 1,
 })
 ​local statGrid = CreateResponsiveGrid("DASHBOARD", pDash, 2, 76)
-local function makeStatCard(title: string, initVal: string, order: number, isAccent: boolean?): TextLabel
+local function makeStatCard(title, initVal, order, isAccent)
 local _, inner = CreateCard(statGrid, { Title = title, LayoutOrder = order, MinHeight = 72 })
 local valLbl = Instance.new("TextLabel")
 valLbl.Name = "MetricValue"
@@ -2761,7 +2842,7 @@ valLbl.BackgroundTransparency = 1
 valLbl.Font = CONFIG.Fonts.Mono
 valLbl.Text = initVal
 valLbl.TextSize = 16
-valLbl.TextColor3 = if isAccent then GetEffectiveAccentBright() else SEMANTIC_COLORS.Success
+valLbl.TextColor3 = iff(isAccent, GetEffectiveAccentBright(), SEMANTIC_COLORS.Success)
 valLbl.TextXAlignment = Enum.TextXAlignment.Left
 valLbl.LayoutOrder = 5
 valLbl.Parent = inner
@@ -2787,7 +2868,7 @@ SettingKey = "CompactMode",
 LayoutOrder = 10,
 Callback = function(v)
 ApplyVisualSettings()
-LogActivity("Compact Mode: " .. (if v then "ON" else "OFF"))
+LogActivity("Compact Mode: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(quickInner, {
@@ -2797,7 +2878,7 @@ Default = State.Settings.ReducedMotion,
 SettingKey = "ReducedMotion",
 LayoutOrder = 11,
 Callback = function(v)
-LogActivity("Reduced Motion: " .. (if v then "ON" else "OFF"))
+LogActivity("Reduced Motion: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(quickInner, {
@@ -2807,7 +2888,7 @@ Default = State.Settings.EnableSounds,
 SettingKey = "EnableSounds",
 LayoutOrder = 12,
 Callback = function(v)
-LogActivity("UI Sounds: " .. (if v then "ON" else "OFF"))
+LogActivity("UI Sounds: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateButton(quickInner, {
@@ -2858,7 +2939,7 @@ SettingKey = "InterfaceGlow",
 LayoutOrder = 10,
 Callback = function(v)
 ApplyVisualSettings()
-LogActivity("Interface Glow: " .. (if v then "ON" else "OFF"))
+LogActivity("Interface Glow: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(visEffects, {
@@ -2869,7 +2950,7 @@ SettingKey = "ScanlineOverlay",
 LayoutOrder = 11,
 Callback = function(v)
 ApplyVisualSettings()
-LogActivity("Scanline Overlay: " .. (if v then "ON" else "OFF"))
+LogActivity("Scanline Overlay: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(visEffects, {
@@ -2880,7 +2961,7 @@ SettingKey = "BackgroundNoise",
 LayoutOrder = 12,
 Callback = function(v)
 ApplyVisualSettings()
-LogActivity("Background Noise: " .. (if v then "ON" else "OFF"))
+LogActivity("Background Noise: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(visEffects, {
@@ -2891,7 +2972,7 @@ SettingKey = "CompactMode",
 LayoutOrder = 13,
 Callback = function(v)
 ApplyVisualSettings()
-LogActivity("Compact Layout: " .. (if v then "ON" else "OFF"))
+LogActivity("Compact Layout: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​local _, visSliders = CreateCard(pVis, {
@@ -2965,7 +3046,7 @@ Default = State.Settings.EnableAnimations,
 SettingKey = "EnableAnimations",
 LayoutOrder = 10,
 Callback = function(v)
-LogActivity("UI Animations: " .. (if v then "ON" else "OFF"))
+LogActivity("UI Animations: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(animCard, {
@@ -2975,7 +3056,7 @@ Default = State.Settings.ReducedMotion,
 SettingKey = "ReducedMotion",
 LayoutOrder = 11,
 Callback = function(v)
-LogActivity("Reduced Motion: " .. (if v then "ON" else "OFF"))
+LogActivity("Reduced Motion: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(animCard, {
@@ -2985,7 +3066,7 @@ Default = State.Settings.HoverAnimation,
 SettingKey = "HoverAnimation",
 LayoutOrder = 12,
 Callback = function(v)
-LogActivity("Hover Animation: " .. (if v then "ON" else "OFF"))
+LogActivity("Hover Animation: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(animCard, {
@@ -2995,7 +3076,7 @@ Default = State.Settings.PageTransition,
 SettingKey = "PageTransition",
 LayoutOrder = 13,
 Callback = function(v)
-LogActivity("Page Transition: " .. (if v then "ON" else "OFF"))
+LogActivity("Page Transition: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(animCard, {
@@ -3005,7 +3086,7 @@ Default = State.Settings.ButtonPressFeedback,
 SettingKey = "ButtonPressFeedback",
 LayoutOrder = 14,
 Callback = function(v)
-LogActivity("Button Press Feedback: " .. (if v then "ON" else "OFF"))
+LogActivity("Button Press Feedback: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateToggle(animCard, {
@@ -3015,7 +3096,7 @@ Default = State.Settings.GlowPulse,
 SettingKey = "GlowPulse",
 LayoutOrder = 15,
 Callback = function(v)
-LogActivity("Glow Pulse: " .. (if v then "ON" else "OFF"))
+LogActivity("Glow Pulse: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateSlider(animCard, {
@@ -3053,7 +3134,7 @@ Default = State.Settings.EnableSounds,
 SettingKey = "EnableSounds",
 LayoutOrder = 10,
 Callback = function(v)
-LogActivity("UI Sounds: " .. (if v then "ON" else "OFF"))
+LogActivity("UI Sounds: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​CreateSlider(audioCard, {
@@ -3139,7 +3220,7 @@ SettingKey = "ShowSidebar",
 LayoutOrder = 11,
 Callback = function(v)
 ApplyResponsiveLayout()
-LogActivity("Sidebar: " .. (if v then "SHOWN" else "HIDDEN"))
+LogActivity("Sidebar: " .. (iff(v, "SHOWN", "HIDDEN")))
 end,
 })
 ​CreateToggle(ifaceCard, {
@@ -3150,7 +3231,7 @@ SettingKey = "ShowStatusBar",
 LayoutOrder = 12,
 Callback = function(v)
 ApplyResponsiveLayout()
-LogActivity("Status Bar: " .. (if v then "SHOWN" else "HIDDEN"))
+LogActivity("Status Bar: " .. (iff(v, "SHOWN", "HIDDEN")))
 end,
 })
 ​CreateToggle(ifaceCard, {
@@ -3161,7 +3242,7 @@ SettingKey = "CompactMode",
 LayoutOrder = 13,
 Callback = function(v)
 ApplyVisualSettings()
-LogActivity("Compact Mode: " .. (if v then "ON" else "OFF"))
+LogActivity("Compact Mode: " .. (iff(v, "ON", "OFF")))
 end,
 })
 ​local _, keyBtn = CreateKeybindDisplay(ifaceCard, {
@@ -3276,9 +3357,9 @@ badge.Position = UDim2.new(1, 0, 0.5, 0)
 badge.AnchorPoint = Vector2.new(1, 0.5)
 badge.BackgroundTransparency = 1
 badge.Font = CONFIG.Fonts.Mono
-badge.Text = if key == State.Settings.Theme then "ACTIVE" else "READY"
+badge.Text = iff(key == State.Settings.Theme, "ACTIVE", "READY")
 badge.TextSize = 10
-badge.TextColor3 = if key == State.Settings.Theme then SEMANTIC_COLORS.Success else pal.TextMuted
+badge.TextColor3 = iff(key == State.Settings.Theme, SEMANTIC_COLORS.Success, pal.TextMuted)
 badge.TextXAlignment = Enum.TextXAlignment.Right
 badge.Parent = headRow
 ​local tDesc = Instance.new("TextLabel")
@@ -3322,7 +3403,7 @@ applyBtn.AutoButtonColor = false
 applyBtn.Font = CONFIG.Fonts.Medium
 applyBtn.Text = "Apply " .. pal.Name
 applyBtn.TextSize = 12
-applyBtn.TextColor3 = if key == "MONOCHROME" then Color3.fromRGB(12, 14, 18) else Color3.fromRGB(245, 250, 255)
+applyBtn.TextColor3 = iff(key == "MONOCHROME", Color3.fromRGB(12, 14, 18), Color3.fromRGB(245), 250, 255)
 applyBtn.BorderSizePixel = 0
 applyBtn.Parent = card
 AddCorner(applyBtn, 3)
@@ -3577,7 +3658,7 @@ LogActivity("Interface opened")
 end)
 end
 ​-- Global Keyboard Input (Toggle Keybind + Rebinding, ignores TextBox focus)
-Connect(UserInputService.InputBegan, function(input: InputObject, gameProcessed: boolean)
+Connect(UserInputService.InputBegan, function(input, gameProcessed)
 if State.IsDestroyed then return end
 if input.UserInputType ~= Enum.UserInputType.Keyboard then
 return
@@ -3600,7 +3681,7 @@ end
 ​if gameProcessed then
 return
 end
-​local targetKey = (Enum.KeyCode :: any)[State.Settings.ToggleKey]
+​local targetKey = (Enum.KeyCode)[State.Settings.ToggleKey]
 if targetKey and input.KeyCode == targetKey then
 SetWindowOpen(not State.IsOpen)
 end
@@ -3617,7 +3698,7 @@ end
 bindCameraViewport()
 Connect(workspace:GetPropertyChangedSignal("CurrentCamera"), bindCameraViewport)
 ​-- Single lightweight 1-second background loop for Clock, Session Timer, and optional Glow Pulse
-task.spawn(function()
+tSpawn(function()
 local pulseHigh = false
 while not State.IsDestroyed and UI.ScreenGui and UI.ScreenGui.Parent do
 if UI.ClockLabel then
@@ -3632,10 +3713,10 @@ end
 if State.Settings.GlowPulse and State.Settings.InterfaceGlow and State.Settings.EnableAnimations and not State.Settings.ReducedMotion and UI.MainStroke then
 pulseHigh = not pulseHigh
 local baseAlpha = GetBorderTransparency()
-local targetAlpha = if pulseHigh then math.clamp(baseAlpha + 0.28, 0, 0.9) else baseAlpha
+local targetAlpha = iff(pulseHigh, math.clamp(baseAlpha + 0.28, 0, 0.9), baseAlpha)
 SafeTween(UI.MainStroke, 0.9, { Transparency = targetAlpha }, "glow_pulse", Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
 end
-task.wait(1)
+tWait(1)
 end
 end)
 ​-- Initial sync
@@ -3671,13 +3752,13 @@ end
 Connections[i] = nil
 end
 ​-- Clear registries
-table.clear(ThemeBindings)
-table.clear(SettingSyncControls)
-table.clear(SoundObjects)
-table.clear(ActiveNotifications)
-table.clear(UI.NavButtons)
-table.clear(UI.Pages)
-table.clear(UI.ThemeCards)
+ClearTable(ThemeBindings)
+ClearTable(SettingSyncControls)
+ClearTable(SoundObjects)
+ClearTable(ActiveNotifications)
+ClearTable(UI.NavButtons)
+ClearTable(UI.Pages)
+ClearTable(UI.ThemeCards)
 ​-- Destroy ScreenGui if still mounted
 if UI.ScreenGui and UI.ScreenGui.Parent then
 UI.ScreenGui:Destroy()
@@ -3687,8 +3768,14 @@ end
 ​-- ============================================================================
 -- 14. ENTRYPOINT
 -- ============================================================================
+​if type(getgenv) == "function" then
+local okEnv, env = pcall(getgenv)
+if okEnv and type(env) == "table" then
+env.CyberCoreUI_Cleanup = Cleanup
+end
+end
 ​local ok, initErr = pcall(BuildInterface)
 if not ok then
 warn("[CYBERCORE UI] Initialization error: " .. tostring(initErr))
 Cleanup()
-end
+endw
